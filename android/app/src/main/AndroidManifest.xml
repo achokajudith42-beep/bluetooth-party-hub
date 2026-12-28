@@ -1,0 +1,101 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+<!-- Bluetooth permissions for Android 11 and earlier -->
+
+<uses-permission
+android:name="android.permission.BLUETOOTH" 
+android:maxSdkVersion="30" />
+<uses-permission 
+android:name="android.permission.BLUETOOTH_ADMIN" 
+android:maxSdkVersion="30" />
+
+<!-- Bluetooth permission for Android 12 and later -->
+<uses-permission 
+android:name="android.permission.BLUETOOTH_SCAN"
+android:usesPermissionFlags="neverForLocation" />
+<uses-permission
+android:name="android.permission.BLUETOOTH_CONNECT"/>
+<uses-permission 
+ android:name="android.permission.BLUETOOTH_ADVERTISE" />
+
+<!-- Location permission used for BLE discovery -->
+<uses-permission
+android:name="android.permission.ACCESS_FINE_LOCATION"/>
+<uses-permission 
+android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+<!--Foreground Background Service & Wake Permission-->
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.WAKE_LOCK" />
+<!-- Flutter application -->
+<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+<uses-feature android:name="android.software.leanback" android:required="false" />
+<uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    
+    <application
+        android:label="bluetooth_party_hub"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@mipmap/ic_launcher">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+                <action android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.settings.BLUETOOTH_SETTINGS" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".PartyHubBackgroundService"
+            android:foregroundServiceType="connectedDevice"
+            android:exported="false" />
+
+        <receiver
+            android:name=".BluetoothStateReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.adapter.action.STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".PartyHubTileService"
+            android:label="Party Hub"
+            android:icon="@mipmap/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Flutter embedding configuration -->
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+    <!-- Required to queries -->
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+    </queries>
+</manifest>
