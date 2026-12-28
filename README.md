@@ -21,13 +21,13 @@ Get the latest installers directly from the Releases Page:
 
 📱 Android & Android TV (app-release.apk)
 
-1. Download app-release.apk from the v1.0.1 Release Assets.
+1. Download app-release.apk from the v1.0.2 Release Assets.
 2. Open the file on your Android phone, tablet, or Android TV.
 3. Tap Allow from this source if prompted by your browser or file manager, then tap Install.
 
 💻 Windows 10 / 11 Desktop (bluetooth_party_hub.msix)
 
-1. Download bluetooth_party_hub.msix from the v1.0.1 Release Assets.
+1. Download bluetooth_party_hub.msix from the v1.0.2 Release Assets.
 2. Double-click the .msix file to launch the Windows App Installer.
 3. (First-time direct sideloading): If Windows prompts to verify the local developer certificate, right-click bluetooth_party_hub.msix → Properties → Digital Signatures → Details → View Certificate → Install Certificate → Local Machine → Trusted Root Certification Authorities, then double-click to install.
 
