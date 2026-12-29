@@ -148,7 +148,7 @@ class RealBluetoothService {
       }
     }
 
-    // 2. Direct Windows Classic Bluetooth connection without opening Windows Settings
+      // 2. Direct Windows WinRT Classic Bluetooth radio & audio profile activation
     if (Platform.isWindows) {
       try {
         final safeName = name.replaceAll("'", "''");
@@ -156,24 +156,39 @@ class RealBluetoothService {
           '-NoProfile',
           '-Command',
           '''
-          \$devs = Get-PnpDevice -Class Bluetooth | Where-Object { \$_.FriendlyName -eq '$safeName' }
-          if (\$devs) {
-            foreach (\$d in \$devs) {
-              Enable-PnpDevice -InstanceId \$d.InstanceId -Confirm:\$false -ErrorAction SilentlyContinue
+          Add-Type -AssemblyName System.Runtime.WindowsRuntime
+          \$asTaskGeneric = ([System.Runtime.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { \$_.Name -eq 'AsTask' -and \$_.GetParameters().Count -eq 1 -and \$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+          Function Await(\$WinRtTask, \$ResultType) {
+            \$asTask = \$asTaskGeneric.MakeGenericMethod(\$ResultType)
+            \$netTask = \$asTask.Invoke(\$null, @(\$WinRtTask))
+            \$netTask.Wait(-1) | Out-Null
+            \$netTask.Result
+          }
+          [Windows.Devices.Bluetooth.BluetoothDevice,Windows.Devices.Bluetooth,ContentType=WindowsRuntime] | Out-Null
+          [Windows.Devices.Enumeration.DeviceInformation,Windows.Devices.Enumeration,ContentType=WindowsRuntime] | Out-Null
+
+          \$selector = [Windows.Devices.Bluetooth.BluetoothDevice]::GetDeviceSelectorFromPairingState(\$true)
+          \$devices = Await ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync(\$selector)) ([Windows.Devices.Enumeration.DeviceInformationCollection])
+          \$target = \$devices | Where-Object { \$_.Name -eq '$safeName' } | Select-Object -First 1
+
+          if (\$target) {
+            \$btDev = Await ([Windows.Devices.Bluetooth.BluetoothDevice]::FromIdAsync(\$target.Id)) ([Windows.Devices.Bluetooth.BluetoothDevice])
+            \$rfcomm = Await (\$btDev.GetRfcommServicesAsync()) ([Windows.Devices.Bluetooth.Rfcomm.RfcommDeviceServicesResult])
+            if (\$btDev.ConnectionStatus -eq 'Connected') {
+              Write-Output "CONNECTED"
             }
-            Write-Output "CONNECTED"
           }
           '''
         ]);
         return result.stdout.toString().contains('CONNECTED');
       } catch (e) {
-        debugPrint('Windows direct connect failed for $name: $e');
+        debugPrint('Windows WinRT connect failed for $name: $e');
         return false;
       }
     }
-
     return false;
   }
+
 
   /// Disconnect a speaker directly from inside the app
   Future<void> disconnectSpeaker({
