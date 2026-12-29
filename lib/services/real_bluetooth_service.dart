@@ -2,6 +2,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'dart:async';
 
 class RealBluetoothService {
   // Official Bluetooth SIG 16-bit & 128-bit UUIDs for Auracast / LE Audio 
@@ -11,6 +12,8 @@ class RealBluetoothService {
   static const String leAudioControlUuidShort = '184e';
   static const String leAudioControlUuidFull = 
       '0000184e-0000-1000-8000-00805f9b34b';
+  
+  final Map<String, Process> _activeAudioProcesses = {};
 
   bool get _supportsNativeBle => Platform.isAndroid || Platform.isIOS || Platform.isWindows;
 
@@ -56,7 +59,6 @@ class RealBluetoothService {
         return state == BluetoothAdapterState.on;
   }
 
-  
 
   /// Scan specifically for nearby Auracast broadcast & LE Audio speakers
   Future<List<ScanResult>> getDevices() async {
@@ -66,7 +68,6 @@ class RealBluetoothService {
       await requestBluetoothPermissions();
     }
 
-      
 
     await FlutterBluePlus.startScan(
       timeout: const Duration(seconds: 5),
@@ -129,6 +130,7 @@ class RealBluetoothService {
   }
 }
   /// Directly connect to a BLE device or trigger Windows Classic Bluetooth endpoint connection
+    /// Directly connect to a BLE device or open a native Windows AudioPlaybackConnection
   Future<bool> connectSpeaker({
     required String id,
     required String name,
@@ -148,49 +150,113 @@ class RealBluetoothService {
       }
     }
 
-      // 2. Direct Windows WinRT Classic Bluetooth radio & audio profile activation
+    // 2. Native Windows 10/11 AudioPlaybackConnection (same WinRT API used by Windows Quick Settings)
     if (Platform.isWindows) {
       try {
+        _activeAudioProcesses[name.toLowerCase()]?.kill();
+        _activeAudioProcesses.remove(name.toLowerCase());
+
         final safeName = name.replaceAll("'", "''");
-        final result = await Process.run('powershell', [
+        final psScript = '''
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+\$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { \$_.Name -eq 'AsTask' -and \$_.GetParameters().Count -eq 1 -and \$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+Function Await(\$WinRtTask, \$ResultType) {
+  \$asTask = \$asTaskGeneric.MakeGenericMethod(\$ResultType)
+  \$netTask = \$asTask.Invoke(\$null, @(\$WinRtTask))
+  \$netTask.Wait(-1) | Out-Null
+  \$netTask.Result
+}
+\$asActionTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { \$_.Name -eq 'AsTask' -and \$_.GetParameters().Count -eq 1 -and \$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]
+Function AwaitAction(\$WinRtAction) {
+  \$netTask = \$asActionTask.Invoke(\$null, @(\$WinRtAction))
+  \$netTask.Wait(-1) | Out-Null
+}
+
+[Windows.Media.Audio.AudioPlaybackConnection,Windows.Media.Audio,ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Enumeration.DeviceInformation,Windows.Devices.Enumeration,ContentType=WindowsRuntime] | Out-Null
+
+\$selector = [Windows.Media.Audio.AudioPlaybackConnection]::GetDeviceSelector()
+\$devices = Await ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync(\$selector)) ([Windows.Devices.Enumeration.DeviceInformationCollection])
+\$target = \$devices | Where-Object { \$_.Name -ilike "*$safeName*" } | Select-Object -First 1
+
+if (-not \$target) {
+  Write-Output "NOT_FOUND"
+  exit 1
+}
+
+\$conn = [Windows.Media.Audio.AudioPlaybackConnection]::TryCreateFromId(\$target.Id)
+if (-not \$conn) {
+  Write-Output "CREATE_FAILED"
+  exit 1
+}
+
+AwaitAction (\$conn.StartAsync())
+\$openResult = Await (\$conn.OpenAsync()) ([Windows.Media.Audio.AudioPlaybackConnectionOpenResult])
+
+if (\$openResult.Status -eq 'Success') {
+  Write-Output "CONNECTED"
+  [Console]::Out.Flush()
+  while (\$true) {
+    Start-Sleep -Seconds 2
+    if (\$conn.State -ne 'Opened') { break }
+  }
+} else {
+  Write-Output "FAILED:\$(\$openResult.Status)"
+  exit 1
+}
+''';
+
+        final process = await Process.start('powershell', [
           '-NoProfile',
           '-Command',
-          '''
-          Add-Type -AssemblyName System.Runtime.WindowsRuntime
-          \$asTaskGeneric = ([System.Runtime.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { \$_.Name -eq 'AsTask' -and \$_.GetParameters().Count -eq 1 -and \$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
-          Function Await(\$WinRtTask, \$ResultType) {
-            \$asTask = \$asTaskGeneric.MakeGenericMethod(\$ResultType)
-            \$netTask = \$asTask.Invoke(\$null, @(\$WinRtTask))
-            \$netTask.Wait(-1) | Out-Null
-            \$netTask.Result
-          }
-          [Windows.Devices.Bluetooth.BluetoothDevice,Windows.Devices.Bluetooth,ContentType=WindowsRuntime] | Out-Null
-          [Windows.Devices.Enumeration.DeviceInformation,Windows.Devices.Enumeration,ContentType=WindowsRuntime] | Out-Null
-
-          \$selector = [Windows.Devices.Bluetooth.BluetoothDevice]::GetDeviceSelectorFromPairingState(\$true)
-          \$devices = Await ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync(\$selector)) ([Windows.Devices.Enumeration.DeviceInformationCollection])
-          \$target = \$devices | Where-Object { \$_.Name -eq '$safeName' } | Select-Object -First 1
-
-          if (\$target) {
-            \$btDev = Await ([Windows.Devices.Bluetooth.BluetoothDevice]::FromIdAsync(\$target.Id)) ([Windows.Devices.Bluetooth.BluetoothDevice])
-            \$rfcomm = Await (\$btDev.GetRfcommServicesAsync()) ([Windows.Devices.Bluetooth.Rfcomm.RfcommDeviceServicesResult])
-            if (\$btDev.ConnectionStatus -eq 'Connected') {
-              Write-Output "CONNECTED"
-            }
-          }
-          '''
+          psScript,
         ]);
-        return result.stdout.toString().contains('CONNECTED');
+
+        final completer = Completer<bool>();
+        process.stdout.transform(utf8.decoder).listen((chunk) {
+          debugPrint('AudioPlaybackConnection ($name): $chunk');
+          if (chunk.contains('CONNECTED') && !completer.isCompleted) {
+            _activeAudioProcesses[name.toLowerCase()] = process;
+            completer.complete(true);
+          } else if ((chunk.contains('NOT_FOUND') ||
+                  chunk.contains('CREATE_FAILED') ||
+                  chunk.contains('FAILED:')) &&
+              !completer.isCompleted) {
+            process.kill();
+            completer.complete(false);
+          }
+        });
+
+        process.stderr.transform(utf8.decoder).listen((err) {
+          if (err.trim().isNotEmpty) {
+            debugPrint('AudioPlaybackConnection stderr ($name): $err');
+          }
+        });
+
+        process.exitCode.then((_) {
+          _activeAudioProcesses.remove(name.toLowerCase());
+          if (!completer.isCompleted) {
+            completer.complete(false);
+          }
+        });
+
+        return await completer.future.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {
+            process.kill();
+            return false;
+          },
+        );
       } catch (e) {
-        debugPrint('Windows WinRT connect failed for $name: $e');
+        debugPrint('Windows AudioPlaybackConnection failed for $name: $e');
         return false;
       }
     }
+
     return false;
   }
 
-
-  /// Disconnect a speaker directly from inside the app
+  /// Disconnect a speaker directly by closing its active AudioPlaybackConnection
   Future<void> disconnectSpeaker({
     required String name,
     BluetoothDevice? bleDevice,
@@ -203,17 +269,11 @@ class RealBluetoothService {
     }
 
     if (Platform.isWindows) {
-      final safeName = name.replaceAll("'", "''");
-      await Process.run('powershell', [
-        '-NoProfile',
-        '-Command',
-        '''
-        \$devs = Get-PnpDevice -Class Bluetooth | Where-Object { \$_.FriendlyName -eq '$safeName' }
-        foreach (\$d in \$devs) {
-          Disable-PnpDevice -InstanceId \$d.InstanceId -Confirm:\$false -ErrorAction SilentlyContinue
-        }
-        '''
-      ]);
+      final key = name.toLowerCase();
+      final proc = _activeAudioProcesses.remove(key);
+      if (proc != null) {
+        proc.kill();
+      }
     }
   }
 }

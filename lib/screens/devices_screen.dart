@@ -20,6 +20,8 @@ class _DevicesScreenState
     extends State<DevicesScreen> {
 
           List<Speaker> speakers = [];
+          
+  
 
          int get connectedCount => 
          speakers.where((s) => s.connected).length;
@@ -34,8 +36,14 @@ class _DevicesScreenState
     if (device.advName.isNotEmpty) return device.advName;
     return 'Bluetooth Audio Device';
   }
+    bool isScanning = false;
+  String? connectingSpeakerId;
+
 
   Future<void> _loadSpeakers() async {
+     setState(() => isScanning = true);
+ try {
+
     final realBt = RealBluetoothService();
     final manager = MultiSpeakerManager();
     await FlutterBluePlus.startScan(timeout: const Duration(seconds: 5));
@@ -73,7 +81,16 @@ class _DevicesScreenState
     setState(() {
       speakers = loaded;
     });
+   } finally {
+   if (mounted) {
+     setState(() => isScanning = false);
+   }
+ }
   }
+
+
+    
+
       @override
       Widget build(BuildContext context) {
 
@@ -221,30 +238,52 @@ class _DevicesScreenState
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                     ),
-                                    onPressed: () async {
-                                      final nowConnected = 
-                                          await MultiSpeakerManager().toggleConnection(speaker);
-                                      if (!mounted) return;
-                                      setState(() { 
-                                        speakers[index] = Speaker(
-                                          id: speaker.id,
-                                          name: speaker.name,
-                                          connected: nowConnected,
-                                          batteryLevel: speaker.batteryLevel,
-                                          signalStrength: speaker.signalStrength,
-                                        );
-                                      });
-                                    },
-                                    child: Text(
-                                      speaker.connected 
-                                          ? 'CONNECTED'
-                                          : 'CONNECT',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        letterSpacing: 1,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
+                                                        onPressed: connectingSpeakerId == speaker.id
+                          ? null
+                          : () async {
+                              setState(() => connectingSpeakerId = speaker.id);
+                              final nowConnected =
+                                  await MultiSpeakerManager().toggleConnection(speaker);
+                              if (!mounted) return;
+                              setState(() {
+                                connectingSpeakerId = null;
+                                speakers[index] = Speaker(
+                                  id: speaker.id,
+                                  name: speaker.name,
+                                  connected: nowConnected,
+                                  batteryLevel: speaker.batteryLevel,
+                                  signalStrength: speaker.signalStrength,
+                                );
+                              });
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    nowConnected
+                                        ? 'Connected to ${speaker.name}'
+                                        : 'Could not reach ${speaker.name} — ensure it is powered on',
+                                  ),
+                                  duration: const Duration(seconds: 2),
+                                ),
+                              );
+                            },
+                      child: connectingSpeakerId == speaker.id
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(
+                              speaker.connected ? 'CONNECTED' : 'CONNECT',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+
                                   ),
                                 ],
                               ),
@@ -266,12 +305,22 @@ class _DevicesScreenState
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        onPressed: _loadSpeakers,
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: const Text(
-                          'RESCAN SPEAKERS',
-                          style: TextStyle(letterSpacing: 1, fontSize: 13),
+                                        onPressed: isScanning ? null : _loadSpeakers,
+                icon: isScanning
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
                         ),
+                      )
+                    : const Icon(Icons.refresh, size: 18),
+                label: Text(
+                  isScanning ? 'SCANNING...' : 'RESCAN SPEAKERS',
+                  style: const TextStyle(letterSpacing: 1, fontSize: 13),
+                ),
+
                       ),
                     ),
                   ],
